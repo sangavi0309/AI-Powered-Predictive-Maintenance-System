@@ -1,0 +1,2599 @@
+{
+  "uid": "predictive-maintenance",
+  "title": "AI PREDICTIVE MAINTENANCE | COMMAND CENTER",
+  "tags": [
+    "maintenance",
+    "predictive-analytics",
+    "synthetic-demo"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 26,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "machine",
+        "type": "query",
+        "label": "Select Machine",
+        "datasource": {
+          "type": "influxdb",
+          "uid": "maintenance-influx"
+        },
+        "refresh": 2,
+        "query": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: \"equipment\", tag: \"machine_id\", start: -7d)",
+        "multi": false,
+        "includeAll": false,
+        "current": {},
+        "sort": 1
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "name": "Data gap — no readings recorded",
+        "datasource": {
+          "type": "influxdb",
+          "uid": "maintenance-influx"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "rgba(100,116,139,0.8)",
+        "filter": {
+          "exclude": false,
+          "ids": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+          ]
+        },
+        "target": {
+          "refId": "annotation_query",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "query": "from(bucket: \"equipment\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\" and r._field == \"cycle\")\n  |> aggregateWindow(every: 1m, fn: count, createEmpty: false)\n  |> filter(fn: (r) => r._value > 0)\n  |> group(columns: [])\n  |> sort(columns: [\"_time\"])\n  |> elapsed(unit: 1m, columnName: \"gapMinutes\")\n  |> filter(fn: (r) => r.gapMinutes > 2)\n  |> map(fn: (r) => ({\n      _time: time(v: int(v: r._time) - (r.gapMinutes - 1) * 60000000000),\n      timeEnd: r._time,\n      text: \"Data gap: \" + string(v: r.gapMinutes - 1) + \" missing minute windows. No sensor readings or prediction data were recorded in this interval. A publishing delay or interruption may be the reason. This does not indicate zero readings or equipment failure.\"\n  }))"
+        },
+        "mappings": {}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 28,
+      "type": "stat",
+      "title": "Total Machines",
+      "description": "Distinct machine IDs reporting to equipment_health over the last 365 days. Healthy, Warning and Critical count each machine by its latest severity within the selected period. Machines without a valid recent reading remain included in Total but are not classified as Healthy, Warning or Critical; the visible status counts can therefore sum to less than Total.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 3
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maintenance-influx"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"array\"\nimport \"influxdata/influxdb/schema\"\n\ninventory = schema.tagValues(\n  bucket: \"equipment\",\n  tag: \"machine_id\",\n  predicate: (r) => r._measurement == \"equipment_health\",\n  start: -365d\n)\n  |> map(fn: (r) => ({machine_id: r._value, registered: 1, status: -1}))\n\nlatest = from(bucket: \"equipment\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"equipment_health\" and r._field == \"severity\")\n  |> filter(fn: (r) => exists r._value and exists r.machine_id)\n  |> last()\n  |> group(columns: [\"machine_id\"])\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 1)\n  |> map(fn: (r) => ({\n      machine_id: r.machine_id,\n      registered: 0,\n      status: if float(v: r._value) == 0.0 then 0\n        else if float(v: r._value) == 1.0 then 1\n        else if float(v: r._value) == 2.0 then 2\n        else -1\n  }))\n\n// An empty-inventory sentinel guarantees a numeric zero instead of a blank table.\nseed = array.from(rows: [{machine_id: \"\", registered: 0, status: -1}])\n\nunion(tables: [inventory, latest, seed])\n  |> group(columns: [\"machine_id\"])\n  |> reduce(\n      identity: {registered: 0, status: -1},\n      fn: (r, accumulator) => ({\n        registered: if r.registered > accumulator.registered then r.registered else accumulator.registered,\n        status: if r.status > accumulator.status then r.status else accumulator.status\n      })\n  )\n  |> group()\n  |> reduce(\n      identity: {total: 0, healthy: 0, warning: 0, critical: 0, unknown: 0},\n      fn: (r, accumulator) => ({\n        total: accumulator.total + r.registered,\n        healthy: accumulator.healthy + (if r.registered == 1 and r.status == 0 then 1 else 0),\n        warning: accumulator.warning + (if r.registered == 1 and r.status == 1 then 1 else 0),\n        critical: accumulator.critical + (if r.registered == 1 and r.status == 2 then 1 else 0),\n        unknown: accumulator.unknown + (if r.registered == 1 and r.status == -1 then 1 else 0)\n      })\n  )\n  |> map(fn: (r) => ({_time: v.timeRangeStop, _field: \"total\", _value: r.total}))\n",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#33B5E5"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#33B5E5",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "limit": 1
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "wideLayout": true,
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 34
+        }
+      },
+      "transparent": false
+    },
+    {
+      "id": 29,
+      "type": "stat",
+      "title": "Healthy Machines",
+      "description": "Latest stored severity is 0 (healthy). Fleet-wide count, independent of the selected machine. Health classifications are based on the selected time period.",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 3
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maintenance-influx"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"array\"\nimport \"influxdata/influxdb/schema\"\n\ninventory = schema.tagValues(\n  bucket: \"equipment\",\n  tag: \"machine_id\",\n  predicate: (r) => r._measurement == \"equipment_health\",\n  start: -365d\n)\n  |> map(fn: (r) => ({machine_id: r._value, registered: 1, status: -1}))\n\nlatest = from(bucket: \"equipment\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"equipment_health\" and r._field == \"severity\")\n  |> filter(fn: (r) => exists r._value and exists r.machine_id)\n  |> last()\n  |> group(columns: [\"machine_id\"])\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 1)\n  |> map(fn: (r) => ({\n      machine_id: r.machine_id,\n      registered: 0,\n      status: if float(v: r._value) == 0.0 then 0\n        else if float(v: r._value) == 1.0 then 1\n        else if float(v: r._value) == 2.0 then 2\n        else -1\n  }))\n\n// An empty-inventory sentinel guarantees a numeric zero instead of a blank table.\nseed = array.from(rows: [{machine_id: \"\", registered: 0, status: -1}])\n\nunion(tables: [inventory, latest, seed])\n  |> group(columns: [\"machine_id\"])\n  |> reduce(\n      identity: {registered: 0, status: -1},\n      fn: (r, accumulator) => ({\n        registered: if r.registered > accumulator.registered then r.registered else accumulator.registered,\n        status: if r.status > accumulator.status then r.status else accumulator.status\n      })\n  )\n  |> group()\n  |> reduce(\n      identity: {total: 0, healthy: 0, warning: 0, critical: 0, unknown: 0},\n      fn: (r, accumulator) => ({\n        total: accumulator.total + r.registered,\n        healthy: accumulator.healthy + (if r.registered == 1 and r.status == 0 then 1 else 0),\n        warning: accumulator.warning + (if r.registered == 1 and r.status == 1 then 1 else 0),\n        critical: accumulator.critical + (if r.registered == 1 and r.status == 2 then 1 else 0),\n        unknown: accumulator.unknown + (if r.registered == 1 and r.status == -1 then 1 else 0)\n      })\n  )\n  |> map(fn: (r) => ({_time: v.timeRangeStop, _field: \"healthy\", _value: r.healthy}))\n",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#00B94F"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#00B94F",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "limit": 1
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "wideLayout": true,
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 34
+        }
+      },
+      "transparent": false
+    },
+    {
+      "id": 30,
+      "type": "stat",
+      "title": "Warning",
+      "description": "Latest stored severity is 1 (warning). Attention or maintenance planning may be needed. Fleet-wide count, independent of the selected machine. Health classifications are based on the selected time period.",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 3
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maintenance-influx"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"array\"\nimport \"influxdata/influxdb/schema\"\n\ninventory = schema.tagValues(\n  bucket: \"equipment\",\n  tag: \"machine_id\",\n  predicate: (r) => r._measurement == \"equipment_health\",\n  start: -365d\n)\n  |> map(fn: (r) => ({machine_id: r._value, registered: 1, status: -1}))\n\nlatest = from(bucket: \"equipment\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"equipment_health\" and r._field == \"severity\")\n  |> filter(fn: (r) => exists r._value and exists r.machine_id)\n  |> last()\n  |> group(columns: [\"machine_id\"])\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 1)\n  |> map(fn: (r) => ({\n      machine_id: r.machine_id,\n      registered: 0,\n      status: if float(v: r._value) == 0.0 then 0\n        else if float(v: r._value) == 1.0 then 1\n        else if float(v: r._value) == 2.0 then 2\n        else -1\n  }))\n\n// An empty-inventory sentinel guarantees a numeric zero instead of a blank table.\nseed = array.from(rows: [{machine_id: \"\", registered: 0, status: -1}])\n\nunion(tables: [inventory, latest, seed])\n  |> group(columns: [\"machine_id\"])\n  |> reduce(\n      identity: {registered: 0, status: -1},\n      fn: (r, accumulator) => ({\n        registered: if r.registered > accumulator.registered then r.registered else accumulator.registered,\n        status: if r.status > accumulator.status then r.status else accumulator.status\n      })\n  )\n  |> group()\n  |> reduce(\n      identity: {total: 0, healthy: 0, warning: 0, critical: 0, unknown: 0},\n      fn: (r, accumulator) => ({\n        total: accumulator.total + r.registered,\n        healthy: accumulator.healthy + (if r.registered == 1 and r.status == 0 then 1 else 0),\n        warning: accumulator.warning + (if r.registered == 1 and r.status == 1 then 1 else 0),\n        critical: accumulator.critical + (if r.registered == 1 and r.status == 2 then 1 else 0),\n        unknown: accumulator.unknown + (if r.registered == 1 and r.status == -1 then 1 else 0)\n      })\n  )\n  |> map(fn: (r) => ({_time: v.timeRangeStop, _field: \"warning\", _value: r.warning}))\n",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#FFD000"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#FFD000",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "limit": 1
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "wideLayout": true,
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 34
+        }
+      },
+      "transparent": false
+    },
+    {
+      "id": 32,
+      "type": "stat",
+      "title": "Critical",
+      "description": "Latest stored severity is 2 (critical). High-priority inspection may be needed; this is not proof of a stopped or failed machine. Fleet-wide count, independent of the selected machine. Health classifications are based on the selected time period.",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 3
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maintenance-influx"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"array\"\nimport \"influxdata/influxdb/schema\"\n\ninventory = schema.tagValues(\n  bucket: \"equipment\",\n  tag: \"machine_id\",\n  predicate: (r) => r._measurement == \"equipment_health\",\n  start: -365d\n)\n  |> map(fn: (r) => ({machine_id: r._value, registered: 1, status: -1}))\n\nlatest = from(bucket: \"equipment\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"equipment_health\" and r._field == \"severity\")\n  |> filter(fn: (r) => exists r._value and exists r.machine_id)\n  |> last()\n  |> group(columns: [\"machine_id\"])\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 1)\n  |> map(fn: (r) => ({\n      machine_id: r.machine_id,\n      registered: 0,\n      status: if float(v: r._value) == 0.0 then 0\n        else if float(v: r._value) == 1.0 then 1\n        else if float(v: r._value) == 2.0 then 2\n        else -1\n  }))\n\n// An empty-inventory sentinel guarantees a numeric zero instead of a blank table.\nseed = array.from(rows: [{machine_id: \"\", registered: 0, status: -1}])\n\nunion(tables: [inventory, latest, seed])\n  |> group(columns: [\"machine_id\"])\n  |> reduce(\n      identity: {registered: 0, status: -1},\n      fn: (r, accumulator) => ({\n        registered: if r.registered > accumulator.registered then r.registered else accumulator.registered,\n        status: if r.status > accumulator.status then r.status else accumulator.status\n      })\n  )\n  |> group()\n  |> reduce(\n      identity: {total: 0, healthy: 0, warning: 0, critical: 0, unknown: 0},\n      fn: (r, accumulator) => ({\n        total: accumulator.total + r.registered,\n        healthy: accumulator.healthy + (if r.registered == 1 and r.status == 0 then 1 else 0),\n        warning: accumulator.warning + (if r.registered == 1 and r.status == 1 then 1 else 0),\n        critical: accumulator.critical + (if r.registered == 1 and r.status == 2 then 1 else 0),\n        unknown: accumulator.unknown + (if r.registered == 1 and r.status == -1 then 1 else 0)\n      })\n  )\n  |> map(fn: (r) => ({_time: v.timeRangeStop, _field: \"critical\", _value: r.critical}))\n",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#ED2938"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#ED2938",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "limit": 1
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "wideLayout": true,
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 34
+        }
+      },
+      "transparent": false
+    },
+    {
+      "id": 1,
+      "title": "Failure Risk · 20 Cycles",
+      "type": "gauge",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maintenance-influx"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"failure_probability\") |> map(fn: (r) => ({r with _value: float(v: r._value) * 100.0})) |> last()",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 50
+              },
+              {
+                "color": "red",
+                "value": 75
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "auto",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true
+      },
+      "description": "How likely the machine is to fail soon according to the XGBoost model. Higher is worse. Green: below 50%; yellow: 50% to below 75%; red: 75% and above. This is a model score, not a guaranteed failure probability.",
+      "transparent": false
+    },
+    {
+      "id": 2,
+      "title": "Remaining Life",
+      "type": "gauge",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maintenance-influx"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 3,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"predicted_rul\") |> last()",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: cycles",
+          "decimals": 1,
+          "min": 0,
+          "max": 125,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 10.000000000000002
+              },
+              {
+                "color": "green",
+                "value": 25.000000000000004
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "auto",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true
+      },
+      "description": "Estimated operating cycles left before the machine fails. Higher is better. Red: 10 or fewer; yellow: above 10 through 25; green: above 25. One cycle is a measurement step, not necessarily one hour. The estimate is capped at 125 cycles.",
+      "transparent": false
+    },
+    {
+      "id": 3,
+      "title": "Health Score",
+      "type": "gauge",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maintenance-influx"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 3,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"health_score\") |> last()",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: / 100",
+          "decimals": 1,
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38BDF8",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#38BDF8"
+          },
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "auto",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": false
+      },
+      "description": "Model-derived health index (0–100), based on failure risk and anomaly flag. Higher is better. Blue is a neutral index, not a separate warning. Follow the alert-based Machine Status and Recommended Action.",
+      "transparent": false
+    },
+    {
+      "id": 4,
+      "title": "Status · ${machine}",
+      "type": "stat",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maintenance-influx"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 3,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"severity\") |> last()",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "HEALTHY",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "WARNING",
+                  "color": "yellow",
+                  "index": 1
+                },
+                "2": {
+                  "text": "CRITICAL",
+                  "color": "red",
+                  "index": 2
+                }
+              }
+            },
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "NO DATA",
+                  "color": "gray",
+                  "index": 3
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 2
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "text": {
+          "valueSize": 34
+        }
+      },
+      "description": "Green Healthy: no latest alert. Yellow Warning: attention needed. Red Critical: high predicted risk or very little estimated operating life. This is a simulated maintenance recommendation.",
+      "transparent": false
+    },
+    {
+      "id": 13,
+      "title": "Warning / Reason",
+      "type": "stat",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maintenance-influx"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 10,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"alert\") |> last()",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "No alert": {
+                  "text": "No current warning",
+                  "color": "green",
+                  "index": 0
+                },
+                "Unusual sensor readings": {
+                  "text": "Unusual readings",
+                  "color": "yellow",
+                  "index": 1
+                },
+                "Schedule maintenance": {
+                  "text": "Maintenance due soon",
+                  "color": "yellow",
+                  "index": 2
+                },
+                "Schedule maintenance; Unusual sensor readings": {
+                  "text": "Maintenance due soon · Unusual readings",
+                  "color": "yellow",
+                  "index": 3
+                },
+                "Very low estimated RUL": {
+                  "text": "Very low life",
+                  "color": "red",
+                  "index": 4
+                },
+                "Very low estimated RUL; Unusual sensor readings": {
+                  "text": "Very low life · Unusual readings",
+                  "color": "red",
+                  "index": 5
+                },
+                "Elevated failure risk": {
+                  "text": "Elevated risk",
+                  "color": "yellow",
+                  "index": 6
+                },
+                "Elevated failure risk; Unusual sensor readings": {
+                  "text": "Elevated risk · Unusual readings",
+                  "color": "yellow",
+                  "index": 7
+                },
+                "Elevated failure risk; Schedule maintenance": {
+                  "text": "Elevated risk · Maintenance due soon",
+                  "color": "yellow",
+                  "index": 8
+                },
+                "Elevated failure risk; Schedule maintenance; Unusual sensor readings": {
+                  "text": "Elevated risk · Maintenance due soon · Unusual readings",
+                  "color": "yellow",
+                  "index": 9
+                },
+                "Elevated failure risk; Very low estimated RUL": {
+                  "text": "Elevated risk · Very low life",
+                  "color": "red",
+                  "index": 10
+                },
+                "Elevated failure risk; Very low estimated RUL; Unusual sensor readings": {
+                  "text": "Elevated risk · Very low life · Unusual readings",
+                  "color": "red",
+                  "index": 11
+                },
+                "High failure risk": {
+                  "text": "High failure risk",
+                  "color": "red",
+                  "index": 12
+                },
+                "High failure risk; Unusual sensor readings": {
+                  "text": "High failure risk · Unusual readings",
+                  "color": "red",
+                  "index": 13
+                },
+                "High failure risk; Schedule maintenance": {
+                  "text": "High failure risk · Maintenance due soon",
+                  "color": "red",
+                  "index": 14
+                },
+                "High failure risk; Schedule maintenance; Unusual sensor readings": {
+                  "text": "High failure risk · Maintenance due soon · Unusual readings",
+                  "color": "red",
+                  "index": 15
+                },
+                "High failure risk; Very low estimated RUL": {
+                  "text": "High failure risk · Very low life",
+                  "color": "red",
+                  "index": 16
+                },
+                "High failure risk; Very low estimated RUL; Unusual sensor readings": {
+                  "text": "High failure risk · Very low life · Unusual readings",
+                  "color": "red",
+                  "index": 17
+                }
+              }
+            },
+            {
+              "type": "regex",
+              "options": {
+                "pattern": "High failure risk|Very low estimated RUL",
+                "result": {
+                  "color": "red",
+                  "index": 1
+                }
+              }
+            },
+            {
+              "type": "regex",
+              "options": {
+                "pattern": "Elevated failure risk|Schedule maintenance|Unusual sensor readings",
+                "result": {
+                  "color": "yellow",
+                  "index": 2
+                }
+              }
+            }
+          ],
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^alert/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "text": {
+          "valueSize": 22
+        }
+      },
+      "description": "Shows the latest actual warning reasons from the prediction pipeline. A healthy machine has no current warning. If data is missing, the panel must not be interpreted as healthy.",
+      "transparent": false
+    },
+    {
+      "id": 19,
+      "title": "Recommended Action",
+      "type": "stat",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maintenance-influx"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 8,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"severity\") |> last()",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Continue routine monitoring",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "Inspect and plan maintenance",
+                  "color": "yellow",
+                  "index": 1
+                },
+                "2": {
+                  "text": "Prioritize inspection",
+                  "color": "red",
+                  "index": 2
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 2
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "text": {
+          "valueSize": 22
+        }
+      },
+      "description": "A suggested maintenance planning action based on the selected machine's latest alert severity. Educational guidance only; real maintenance decisions require qualified inspection.",
+      "transparent": false
+    },
+    {
+      "id": 14,
+      "title": "Latest Reading",
+      "type": "stat",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "maintenance-influx"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 8,
+        "w": 6,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"severity\") |> last() |> map(fn: (r) => ({r with _field: \"latest_data_time\", _value: float(v: uint(v: r._time) / uint(v: 1000000))}))",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dateTimeAsIso",
+          "noValue": "NO READING AVAILABLE",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#087E8B"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#087E8B",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "text": {
+          "valueSize": 22
+        }
+      },
+      "description": "Timestamp of the latest stored reading for the selected machine. Teal timestamp, displayed in the dashboard/browser time zone.",
+      "transparent": false
+    },
+    {
+      "id": 101,
+      "type": "row",
+      "title": "🔵  𝗦𝗲𝗻𝘀𝗼𝗿 𝗠𝗼𝗻𝗶𝘁𝗼𝗿𝗶𝗻𝗴 · 𝗦𝗶𝗺𝘂𝗹𝗮𝘁𝗲𝗱 𝗘𝗾𝘂𝗶𝗽𝗺𝗲𝗻𝘁",
+      "collapsed": true,
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [
+        {
+          "id": 15,
+          "title": "Temperature (°C)",
+          "type": "stat",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 12,
+            "w": 6,
+            "h": 3
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"temperature\") |> last()",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            },
+            {
+              "refId": "B",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"next_temperature\") |> last()",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "celsius",
+              "decimals": 1,
+              "noValue": "No data",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#22D3EE"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^temperature/"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Current"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#38BDF8"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^next_temperature/"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "AI forecast"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#F59E0B"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "reduceOptions": {
+              "values": false,
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": ""
+            },
+            "orientation": "horizontal",
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "auto",
+            "textMode": "value_and_name",
+            "text": {
+              "titleSize": 14,
+              "valueSize": 23
+            },
+            "wideLayout": true
+          },
+          "description": "Latest recorded simulated reading and the AI estimate for the next operating cycle. Shows how hot the machine is in degrees Celsius. A sustained rise or sudden spike may indicate unusual behaviour.",
+          "transparent": false
+        },
+        {
+          "id": 16,
+          "title": "Vibration (mm/s)",
+          "type": "stat",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "gridPos": {
+            "x": 6,
+            "y": 12,
+            "w": 6,
+            "h": 3
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"vibration\") |> last()",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            },
+            {
+              "refId": "B",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"next_vibration\") |> last()",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "suffix: mm/s",
+              "decimals": 2,
+              "noValue": "No data",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#A78BFA"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^vibration/"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Current"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#38BDF8"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^next_vibration/"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "AI forecast"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#F59E0B"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "reduceOptions": {
+              "values": false,
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": ""
+            },
+            "orientation": "horizontal",
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "auto",
+            "textMode": "value_and_name",
+            "text": {
+              "titleSize": 14,
+              "valueSize": 23
+            },
+            "wideLayout": true
+          },
+          "description": "Latest recorded simulated reading and the AI estimate for the next operating cycle. Shows how much the machine shakes in millimetres per second. A large change may indicate unusual behaviour.",
+          "transparent": false
+        },
+        {
+          "id": 17,
+          "title": "Pressure (bar)",
+          "type": "stat",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 12,
+            "w": 6,
+            "h": 3
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"pressure\") |> last()",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            },
+            {
+              "refId": "B",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"next_pressure\") |> last()",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "suffix: bar",
+              "decimals": 2,
+              "noValue": "No data",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#34D399"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^pressure/"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Current"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#38BDF8"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^next_pressure/"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "AI forecast"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#F59E0B"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "reduceOptions": {
+              "values": false,
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": ""
+            },
+            "orientation": "horizontal",
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "auto",
+            "textMode": "value_and_name",
+            "text": {
+              "titleSize": 14,
+              "valueSize": 23
+            },
+            "wideLayout": true
+          },
+          "description": "Latest recorded simulated reading and the AI estimate for the next operating cycle. Shows the system pressure in bar. A fall or unusual change may indicate a change in the machine's condition.",
+          "transparent": false
+        },
+        {
+          "id": 18,
+          "title": "Machine Speed (RPM)",
+          "type": "stat",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "gridPos": {
+            "x": 18,
+            "y": 12,
+            "w": 6,
+            "h": 3
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"rpm\") |> last()",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            },
+            {
+              "refId": "B",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"next_rpm\") |> last()",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "suffix: rpm",
+              "decimals": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#FBBF24"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^rpm/"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Current"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#38BDF8"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^next_rpm/"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "AI forecast"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#F59E0B"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "reduceOptions": {
+              "values": false,
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": ""
+            },
+            "orientation": "horizontal",
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "auto",
+            "textMode": "value_and_name",
+            "text": {
+              "titleSize": 14,
+              "valueSize": 23
+            },
+            "wideLayout": true
+          },
+          "description": "Latest recorded simulated reading and the AI estimate for the next operating cycle. Shows how fast the machine rotates, in revolutions per minute. An unexpected change may indicate unusual behaviour.",
+          "transparent": false
+        },
+        {
+          "id": 5,
+          "title": "Temperature Trend",
+          "type": "timeseries",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 15,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"temperature\") |> aggregateWindow(every: 1m, fn: mean, createEmpty: false)",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "celsius",
+              "decimals": 1,
+              "custom": {
+                "lineWidth": 4,
+                "fillOpacity": 10,
+                "showPoints": "never",
+                "spanNulls": false,
+                "insertNulls": 120000,
+                "lineInterpolation": "linear",
+                "axisLabelColor": "rgba(210,225,245,0.85)",
+                "axisBorderShow": false,
+                "hideFrom": {
+                  "tooltip": false,
+                  "viz": false,
+                  "legend": false
+                }
+              },
+              "noValue": "No data",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#22D3EE"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^temperature/"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Actual · 1-min avg"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#38BDF8"
+                    }
+                  },
+                  {
+                    "id": "custom.lineStyle",
+                    "value": {
+                      "fill": "solid"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^(?!next_).*/"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#38BDF8"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "calcs": [
+                "lastNotNull",
+                "max",
+                "min"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Shows how hot the machine is in degrees Celsius. A sustained rise or sudden spike may indicate unusual behaviour. The line shows recorded sensor values only. Blank periods mean no stored simulated readings. The automatic replay repairs missing minute slots in the last six hours, using simulated predictions, not actual historical measurements. Repeated patterns can occur because the project replays synthetic equipment histories every 30 minutes. The chart displays 1-minute averages of stored readings to reduce replay clutter; sensor cards and trend summaries use the original latest readings.\n\nData gap: A blank section indicates a period when no sensor readings or prediction data were recorded. A delay or interruption in data publishing may be the reason. It does not indicate zero readings or equipment failure. Hover over the Data gap annotation for missing periods between recorded readings (over 2 minutes between occupied minute windows).",
+          "transparent": false
+        },
+        {
+          "id": 6,
+          "title": "Vibration Trend",
+          "type": "timeseries",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 15,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"vibration\") |> aggregateWindow(every: 1m, fn: mean, createEmpty: false)",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "suffix: mm/s",
+              "decimals": 2,
+              "custom": {
+                "lineWidth": 4,
+                "fillOpacity": 10,
+                "showPoints": "never",
+                "spanNulls": false,
+                "insertNulls": 120000,
+                "lineInterpolation": "linear",
+                "axisLabelColor": "rgba(210,225,245,0.85)",
+                "axisBorderShow": false,
+                "hideFrom": {
+                  "tooltip": false,
+                  "viz": false,
+                  "legend": false
+                }
+              },
+              "noValue": "No data",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#A78BFA"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^vibration/"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Actual · 1-min avg"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#38BDF8"
+                    }
+                  },
+                  {
+                    "id": "custom.lineStyle",
+                    "value": {
+                      "fill": "solid"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^(?!next_).*/"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#A78BFA"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "calcs": [
+                "lastNotNull",
+                "max",
+                "min"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Shows how much the machine shakes in millimetres per second. A large change may indicate unusual behaviour. The line shows recorded sensor values only. Blank periods mean no stored simulated readings. The automatic replay repairs missing minute slots in the last six hours, using simulated predictions, not actual historical measurements. Repeated patterns can occur because the project replays synthetic equipment histories every 30 minutes. The chart displays 1-minute averages of stored readings to reduce replay clutter; sensor cards and trend summaries use the original latest readings.\n\nData gap: A blank section indicates a period when no sensor readings or prediction data were recorded. A delay or interruption in data publishing may be the reason. It does not indicate zero readings or equipment failure. Hover over the Data gap annotation for missing periods between recorded readings (over 2 minutes between occupied minute windows).",
+          "transparent": false
+        },
+        {
+          "id": 7,
+          "title": "Pressure Trend",
+          "type": "timeseries",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 23,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"pressure\") |> aggregateWindow(every: 1m, fn: mean, createEmpty: false)",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "suffix: bar",
+              "decimals": 2,
+              "custom": {
+                "lineWidth": 4,
+                "fillOpacity": 10,
+                "showPoints": "never",
+                "spanNulls": false,
+                "insertNulls": 120000,
+                "lineInterpolation": "linear",
+                "axisLabelColor": "rgba(210,225,245,0.85)",
+                "axisBorderShow": false,
+                "hideFrom": {
+                  "tooltip": false,
+                  "viz": false,
+                  "legend": false
+                }
+              },
+              "noValue": "No data",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#34D399"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^pressure/"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Actual · 1-min avg"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#38BDF8"
+                    }
+                  },
+                  {
+                    "id": "custom.lineStyle",
+                    "value": {
+                      "fill": "solid"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^(?!next_).*/"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#34D399"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "calcs": [
+                "lastNotNull",
+                "max",
+                "min"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Shows the system pressure in bar. A fall or unusual change may indicate a change in the machine's condition. The line shows recorded sensor values only. Blank periods mean no stored simulated readings. The automatic replay repairs missing minute slots in the last six hours, using simulated predictions, not actual historical measurements. Repeated patterns can occur because the project replays synthetic equipment histories every 30 minutes. The chart displays 1-minute averages of stored readings to reduce replay clutter; sensor cards and trend summaries use the original latest readings.\n\nData gap: A blank section indicates a period when no sensor readings or prediction data were recorded. A delay or interruption in data publishing may be the reason. It does not indicate zero readings or equipment failure. Hover over the Data gap annotation for missing periods between recorded readings (over 2 minutes between occupied minute windows).",
+          "transparent": false
+        },
+        {
+          "id": 8,
+          "title": "Machine Speed Trend",
+          "type": "timeseries",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 23,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"rpm\") |> aggregateWindow(every: 1m, fn: mean, createEmpty: false)",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "suffix: rpm",
+              "decimals": 0,
+              "custom": {
+                "lineWidth": 4,
+                "fillOpacity": 10,
+                "showPoints": "never",
+                "spanNulls": false,
+                "insertNulls": 120000,
+                "lineInterpolation": "linear",
+                "axisLabelColor": "rgba(210,225,245,0.85)",
+                "axisBorderShow": false,
+                "hideFrom": {
+                  "tooltip": false,
+                  "viz": false,
+                  "legend": false
+                }
+              },
+              "noValue": "No data",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#FBBF24"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^rpm/"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Actual · 1-min avg"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#38BDF8"
+                    }
+                  },
+                  {
+                    "id": "custom.lineStyle",
+                    "value": {
+                      "fill": "solid"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^(?!next_).*/"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#FBBF24"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "calcs": [
+                "lastNotNull",
+                "max",
+                "min"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Shows how fast the machine rotates, in revolutions per minute. An unexpected change may indicate unusual behaviour. The line shows recorded sensor values only. Blank periods mean no stored simulated readings. The automatic replay repairs missing minute slots in the last six hours, using simulated predictions, not actual historical measurements. Repeated patterns can occur because the project replays synthetic equipment histories every 30 minutes. The chart displays 1-minute averages of stored readings to reduce replay clutter; sensor cards and trend summaries use the original latest readings.\n\nData gap: A blank section indicates a period when no sensor readings or prediction data were recorded. A delay or interruption in data publishing may be the reason. It does not indicate zero readings or equipment failure. Hover over the Data gap annotation for missing periods between recorded readings (over 2 minutes between occupied minute windows).",
+          "transparent": false
+        }
+      ],
+      "description": "",
+      "transparent": true
+    },
+    {
+      "id": 102,
+      "type": "row",
+      "title": "🟣  𝗔𝗜 𝗣𝗿𝗲𝗱𝗶𝗰𝘁𝗶𝗼𝗻𝘀 · 𝗥𝗶𝘀𝗸 & 𝗟𝗶𝗳𝗲",
+      "collapsed": true,
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [
+        {
+          "id": 24,
+          "title": "Failure Risk Insight",
+          "type": "stat",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 13,
+            "w": 12,
+            "h": 2
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "import \"math\"\n\nfrom(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\")\n  |> filter(fn: (r) => r._field == \"failure_probability\")\n  |> filter(fn: (r) => exists r._value)\n  |> map(fn: (r) => ({r with _value: float(v: r._value) * 100.0}))\n  |> group(columns: [\"machine_id\", \"_field\"])\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 10)\n  |> reduce(\n      identity: {n: 0, recent: 0.0, prior: 0.0, latest: 0.0, latest_time: time(v: 0)},\n      fn: (r, accumulator) => ({\n          n: accumulator.n + 1,\n          recent: accumulator.recent + (if accumulator.n < 5 then r._value else 0.0),\n          prior: accumulator.prior + (if accumulator.n >= 5 then r._value else 0.0),\n          latest: if accumulator.n == 0 then r._value else accumulator.latest,\n          latest_time: if accumulator.n == 0 then r._time else accumulator.latest_time\n      })\n  )\n  |> map(fn: (r) => {\n      change = (r.recent - r.prior) / 5.0\n      magnitude = if change < 0.0 then 0.0 - change else change\n      rounded = math.round(x: magnitude * 10.0) / 10.0\n      amount = string(v: rounded) + \" percentage points\"\n      direction = if r.n < 10 then \"Need 10 readings for trend\"\n          else if change >= 2.0 then \"Rising by \" + amount\n          else if change <= -2.0 then \"Falling by \" + amount\n          else \"Little change (\" + amount + \")\"\n      band = if r.latest >= 75.0 then \"High risk\"\n          else if r.latest >= 50.0 then \"Elevated risk\"\n          else \"Low risk\"\n      message = band + \" | \" + direction\n      return {_time: r.latest_time, _start: v.timeRangeStart, _stop: v.timeRangeStop, _measurement: \"equipment_health\", _field: \"insight\", machine_id: r.machine_id, _value: message}\n  })\n  |> group(columns: [\"_start\", \"_stop\", \"_measurement\", \"_field\", \"machine_id\"])",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "No data",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#38BDF8"
+              },
+              "mappings": [
+                {
+                  "type": "regex",
+                  "options": {
+                    "pattern": "^High risk",
+                    "result": {
+                      "color": "red",
+                      "index": 0
+                    }
+                  }
+                },
+                {
+                  "type": "regex",
+                  "options": {
+                    "pattern": "^Elevated risk",
+                    "result": {
+                      "color": "yellow",
+                      "index": 1
+                    }
+                  }
+                },
+                {
+                  "type": "regex",
+                  "options": {
+                    "pattern": "^Low risk",
+                    "result": {
+                      "color": "green",
+                      "index": 2
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "/^insight/",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "textMode": "value",
+            "text": {
+              "valueSize": 19
+            }
+          },
+          "description": "The latest risk score determines its color band. Change compares the average of the latest 5 stored risk scores with the previous 5, after conversion to percent. A change of at least 2 percentage points is labelled rising or falling. It is a model score, not an established real-world probability.",
+          "transparent": false
+        },
+        {
+          "id": 25,
+          "title": "Remaining Life Insight",
+          "type": "stat",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 13,
+            "w": 12,
+            "h": 2
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "import \"math\"\n\nfrom(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\")\n  |> filter(fn: (r) => r._field == \"predicted_rul\")\n  |> filter(fn: (r) => exists r._value)\n  |> map(fn: (r) => ({r with _value: float(v: r._value)}))\n  |> group(columns: [\"machine_id\", \"_field\"])\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 10)\n  |> reduce(\n      identity: {n: 0, recent: 0.0, prior: 0.0, latest: 0.0, latest_time: time(v: 0)},\n      fn: (r, accumulator) => ({\n          n: accumulator.n + 1,\n          recent: accumulator.recent + (if accumulator.n < 5 then r._value else 0.0),\n          prior: accumulator.prior + (if accumulator.n >= 5 then r._value else 0.0),\n          latest: if accumulator.n == 0 then r._value else accumulator.latest,\n          latest_time: if accumulator.n == 0 then r._time else accumulator.latest_time\n      })\n  )\n  |> map(fn: (r) => {\n      change = (r.recent - r.prior) / 5.0\n      magnitude = if change < 0.0 then 0.0 - change else change\n      rounded = math.round(x: magnitude * 10.0) / 10.0\n      amount = string(v: rounded) + \" cycles\"\n      direction = if r.n < 10 then \"Need 10 readings for trend\"\n          else if change >= 2.0 then \"Rising by \" + amount\n          else if change <= -2.0 then \"Falling by \" + amount\n          else \"Little change (\" + amount + \")\"\n      band = if r.latest <= 10.0 then \"Very low life\"\n          else if r.latest <= 25.0 then \"Low life\"\n          else \"Life above warning limit\"\n      message = band + \" | \" + direction\n      return {_time: r.latest_time, _start: v.timeRangeStart, _stop: v.timeRangeStop, _measurement: \"equipment_health\", _field: \"insight\", machine_id: r.machine_id, _value: message}\n  })\n  |> group(columns: [\"_start\", \"_stop\", \"_measurement\", \"_field\", \"machine_id\"])",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "No data",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#A78BFA"
+              },
+              "mappings": [
+                {
+                  "type": "regex",
+                  "options": {
+                    "pattern": "^Very low life",
+                    "result": {
+                      "color": "red",
+                      "index": 0
+                    }
+                  }
+                },
+                {
+                  "type": "regex",
+                  "options": {
+                    "pattern": "^Low life",
+                    "result": {
+                      "color": "yellow",
+                      "index": 1
+                    }
+                  }
+                },
+                {
+                  "type": "regex",
+                  "options": {
+                    "pattern": "^Life above warning limit",
+                    "result": {
+                      "color": "green",
+                      "index": 2
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "/^insight/",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "textMode": "value",
+            "text": {
+              "valueSize": 19
+            }
+          },
+          "description": "The latest estimated cycles left determine its color band. Trend compares the latest 5 stored estimates with the preceding 5. A change of at least 2 cycles is labelled rising or falling. This is a model estimate and cycles are not hours.",
+          "transparent": false
+        },
+        {
+          "id": 9,
+          "title": "Failure Risk History",
+          "type": "timeseries",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 15,
+            "w": 12,
+            "h": 7
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"failure_probability\") |> map(fn: (r) => ({r with _value: float(v: r._value) * 100.0})) |> aggregateWindow(every: 1m, fn: max, createEmpty: false)",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "displayName": "Peak risk each minute",
+              "unit": "percent",
+              "decimals": 1,
+              "min": 0,
+              "max": 100,
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#FB923C"
+              },
+              "custom": {
+                "lineWidth": 4,
+                "fillOpacity": 10,
+                "showPoints": "never",
+                "spanNulls": false,
+                "insertNulls": 120000,
+                "lineInterpolation": "smooth",
+                "thresholdsStyle": {
+                  "mode": "line"
+                },
+                "axisLabelColor": "rgba(210,225,245,0.85)",
+                "axisBorderShow": false,
+                "hideFrom": {
+                  "tooltip": false,
+                  "viz": false,
+                  "legend": false
+                }
+              },
+              "noValue": "No data",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "yellow",
+                    "value": 50
+                  },
+                  {
+                    "color": "red",
+                    "value": 75
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "calcs": [
+                "lastNotNull",
+                "max",
+                "min"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Higher risk means the model predicts a greater likelihood of failure within the next 20 cycles. The yellow and red lines mark warning and critical thresholds. Displays the highest stored risk within each 1-minute window. Latest gauge and interpretation still use original readings. Missing minutes remain blank; the scheduled backend can replay simulated predictions into absent slots within its six-hour recovery window.\n\nData gap: A blank section indicates a period when no sensor readings or prediction data were recorded. A delay or interruption in data publishing may be the reason. It does not indicate zero readings or equipment failure. Hover over the Data gap annotation for missing periods between recorded readings (over 2 minutes between occupied minute windows).",
+          "transparent": false
+        },
+        {
+          "id": 10,
+          "title": "Remaining Life History",
+          "type": "timeseries",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 15,
+            "w": 12,
+            "h": 7
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"predicted_rul\") |> aggregateWindow(every: 1m, fn: min, createEmpty: false)",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "displayName": "Lowest estimated life each minute",
+              "unit": "suffix: cycles",
+              "decimals": 1,
+              "min": 0,
+              "max": 125,
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#4ADE80"
+              },
+              "custom": {
+                "lineWidth": 4,
+                "fillOpacity": 10,
+                "showPoints": "never",
+                "spanNulls": false,
+                "insertNulls": 120000,
+                "lineInterpolation": "smooth",
+                "thresholdsStyle": {
+                  "mode": "line"
+                },
+                "axisLabelColor": "rgba(210,225,245,0.85)",
+                "axisBorderShow": false,
+                "hideFrom": {
+                  "tooltip": false,
+                  "viz": false,
+                  "legend": false
+                }
+              },
+              "noValue": "No data",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "yellow",
+                    "value": 10.000000000000002
+                  },
+                  {
+                    "color": "green",
+                    "value": 25.000000000000004
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "calcs": [
+                "lastNotNull",
+                "max",
+                "min"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Shows the estimated number of operating cycles left. A falling value indicates that maintenance may be needed sooner. RUL estimates can fluctuate as new sensor readings arrive. Displays the lowest stored life estimate within each 1-minute window. Latest gauge and interpretation still use original readings. Missing minutes remain blank; the scheduled backend can replay simulated predictions into absent slots within its six-hour recovery window.\n\nData gap: A blank section indicates a period when no sensor readings or prediction data were recorded. A delay or interruption in data publishing may be the reason. It does not indicate zero readings or equipment failure. Hover over the Data gap annotation for missing periods between recorded readings (over 2 minutes between occupied minute windows).",
+          "transparent": false
+        }
+      ],
+      "description": "",
+      "transparent": true
+    },
+    {
+      "id": 103,
+      "type": "row",
+      "title": "🟠  𝗔𝗻𝗼𝗺𝗮𝗹𝘆 𝗗𝗲𝘁𝗲𝗰𝘁𝗶𝗼𝗻",
+      "collapsed": true,
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [
+        {
+          "id": 26,
+          "title": "Latest Anomaly Check",
+          "type": "stat",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 14,
+            "w": 12,
+            "h": 3
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "import \"math\"\n\nfrom(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\")\n  |> filter(fn: (r) => r._field == \"anomaly_score\" or r._field == \"anomaly_threshold\")\n  |> filter(fn: (r) => exists r._value)\n  |> map(fn: (r) => ({r with _value: float(v: r._value)}))\n  |> group(columns: [\"machine_id\"])\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.anomaly_score and exists r.anomaly_threshold)\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 1)\n  |> map(fn: (r) => {\n      status = if r.anomaly_score > r.anomaly_threshold then \"Above limit: unusual\"\n          else \"At/below limit: not flagged\"\n      score = string(v: math.round(x: r.anomaly_score * 1000.0) / 1000.0)\n      threshold = string(v: math.round(x: r.anomaly_threshold * 1000.0) / 1000.0)\n      message = status + \" | Score \" + score + \" / limit \" + threshold\n      return {_time: r._time, _start: v.timeRangeStart, _stop: v.timeRangeStop, _measurement: \"equipment_health\", _field: \"insight\", machine_id: r.machine_id, _value: message}\n  })\n  |> group(columns: [\"_start\", \"_stop\", \"_measurement\", \"_field\", \"machine_id\"])",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "No data",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#0F766E"
+              },
+              "mappings": [
+                {
+                  "type": "regex",
+                  "options": {
+                    "pattern": "^Above limit",
+                    "result": {
+                      "color": "#DC2626",
+                      "index": 0
+                    }
+                  }
+                },
+                {
+                  "type": "regex",
+                  "options": {
+                    "pattern": "^At/below limit",
+                    "result": {
+                      "color": "#0E7490",
+                      "index": 1
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "/^insight/",
+              "values": false
+            },
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "textMode": "value",
+            "text": {
+              "valueSize": 23
+            }
+          },
+          "description": "Compares the latest timestamp with both an actual LSTM residual and its stored threshold. An anomaly is flagged when the unrounded score exceeds the unrounded threshold. The displayed numbers are rounded to three decimals. No paired score/threshold means no data. The status card uses high-contrast green for not flagged and vivid red for above-limit readings.",
+          "transparent": false
+        },
+        {
+          "id": 27,
+          "title": "Anomalies in Selected Period",
+          "type": "stat",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 14,
+            "w": 12,
+            "h": 2
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\")\n  |> filter(fn: (r) => r._field == \"anomaly\")\n  |> filter(fn: (r) => exists r._value)\n  |> group(columns: [\"machine_id\", \"_field\"])\n  |> sort(columns: [\"_time\"], desc: true)\n  |> reduce(\n      identity: {total: 0, flagged: 0, latest_time: time(v: 0)},\n      fn: (r, accumulator) => ({\n          total: accumulator.total + 1,\n          flagged: accumulator.flagged + (if float(v: r._value) == 1.0 then 1 else 0),\n          latest_time: if accumulator.total == 0 then r._time else accumulator.latest_time\n      })\n  )\n  |> map(fn: (r) => {\n      message = if r.flagged == 0 then \"No flags in \" + string(v: r.total) + \" readings\"\n          else \"Flagged \" + string(v: r.flagged) + \" of \" + string(v: r.total) + \" readings\"\n      return {_time: r.latest_time, _start: v.timeRangeStart, _stop: v.timeRangeStop, _measurement: \"equipment_health\", _field: \"insight\", machine_id: r.machine_id, _value: message}\n  })\n  |> group(columns: [\"_start\", \"_stop\", \"_measurement\", \"_field\", \"machine_id\"])",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "No data",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#FBBF24"
+              },
+              "mappings": [
+                {
+                  "type": "regex",
+                  "options": {
+                    "pattern": "^Flagged",
+                    "result": {
+                      "color": "yellow",
+                      "index": 0
+                    }
+                  }
+                },
+                {
+                  "type": "regex",
+                  "options": {
+                    "pattern": "^No flags",
+                    "result": {
+                      "color": "green",
+                      "index": 1
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "/^insight/",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "textMode": "value",
+            "text": {
+              "valueSize": 19
+            }
+          },
+          "description": "Counts the actual stored anomaly flags equal to 1 and all valid flag observations in the selected time range. Replayed histories may contain repeated readings, so this is a count of stored observations, not unique physical events. Missing data is not treated as zero anomalies.",
+          "transparent": false
+        },
+        {
+          "id": 11,
+          "title": "Anomaly Score & Alert Limit",
+          "type": "timeseries",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 17,
+            "w": 12,
+            "h": 7
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"anomaly_score\" or r._field == \"anomaly_threshold\")",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 3,
+              "min": 0,
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 5,
+                "showPoints": "never",
+                "spanNulls": false,
+                "insertNulls": 120000,
+                "lineInterpolation": "linear",
+                "axisLabelColor": "rgba(210,225,245,0.85)",
+                "axisBorderShow": false,
+                "hideFrom": {
+                  "tooltip": false,
+                  "viz": false,
+                  "legend": false
+                }
+              },
+              "noValue": "No data"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^anomaly_score/"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Unusual behaviour score"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#06B6D4"
+                    }
+                  },
+                  {
+                    "id": "custom.lineStyle",
+                    "value": {
+                      "fill": "solid"
+                    }
+                  },
+                  {
+                    "id": "custom.lineWidth",
+                    "value": 2
+                  },
+                  {
+                    "id": "custom.fillOpacity",
+                    "value": 5
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^anomaly_threshold/"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Normal limit"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#F43F5E"
+                    }
+                  },
+                  {
+                    "id": "custom.lineStyle",
+                    "value": {
+                      "fill": "dash",
+                      "dash": [
+                        7,
+                        4
+                      ]
+                    }
+                  },
+                  {
+                    "id": "custom.fillOpacity",
+                    "value": 0
+                  },
+                  {
+                    "id": "custom.lineWidth",
+                    "value": 2
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "single",
+              "sort": "none"
+            }
+          },
+          "description": "The blue line measures how different the observed readings are from the LSTM's forecast across all four sensors, after scaling. The red dashed line is the normal error limit learned from validation data. Blue above red means a flagged reading. Original score and threshold are shown without averaging. Missing minutes remain blank; the scheduled backend can replay simulated predictions into absent slots within its six-hour recovery window.\n\nData gap: A blank section indicates a period when no sensor readings or prediction data were recorded. A delay or interruption in data publishing may be the reason. It does not indicate zero readings or equipment failure. Hover over the Data gap annotation for missing periods between recorded readings (over 2 minutes between occupied minute windows).",
+          "transparent": false
+        },
+        {
+          "id": 12,
+          "title": "Flagged Readings / Min",
+          "type": "timeseries",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "maintenance-influx"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 17,
+            "w": 12,
+            "h": 7
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "from(bucket: \"equipment\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"equipment_health\" and r.machine_id == \"${machine}\") |> filter(fn: (r) => r._field == \"anomaly\") |> aggregateWindow(every: 1m, fn: sum, createEmpty: false)",
+              "datasource": {
+                "type": "influxdb",
+                "uid": "maintenance-influx"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "displayName": "Flagged stored readings",
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#F43F5E"
+              },
+              "custom": {
+                "drawStyle": "bars",
+                "lineWidth": 2,
+                "fillOpacity": 28,
+                "barAlignment": 0,
+                "spanNulls": false,
+                "insertNulls": 120000,
+                "lineInterpolation": "smooth",
+                "barWidthFactor": 0.72,
+                "showPoints": "never",
+                "axisLabelColor": "rgba(210,225,245,0.85)",
+                "axisBorderShow": false,
+                "hideFrom": {
+                  "tooltip": false,
+                  "viz": false,
+                  "legend": false
+                }
+              },
+              "noValue": "No data"
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "calcs": [
+                "lastNotNull",
+                "max",
+                "min"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Each red bar counts the number of stored flagged observations within a one-minute window. Zero means no observations in that minute were flagged; a missing minute is not zero. Replayed observations are not separate physical breakdowns. The summary card counts original stored flags. Missing minutes remain blank; the scheduled backend can replay simulated predictions into absent slots within its six-hour recovery window.\n\nData gap: A blank section indicates a period when no sensor readings or prediction data were recorded. A delay or interruption in data publishing may be the reason. It does not indicate zero readings or equipment failure. Hover over the Data gap annotation for missing periods between recorded readings (over 2 minutes between occupied minute windows). No red bar can also mean zero flagged readings; a gap annotation identifies a detected missing-data interval.",
+          "transparent": false
+        }
+      ],
+      "description": "",
+      "transparent": true
+    }
+  ],
+  "description": "Executive predictive-maintenance dashboard. Select a machine from the dropdown. TOTAL MACHINES shows distinct machine IDs reporting to the equipment_health measurement in the equipment bucket over the last 365 days. Anomaly score is compared with the red dashed normal threshold. Data is based on the configured InfluxDB datasource. Fleet cards use the same distinct machine inventory from the last 365 days. Healthy / Warning / Critical / Unknown classify each inventory machine by its latest stored severity in the dashboard time range (0/1/2 respectively); Unknown includes missing or unrecognized severity. Simulated equipment only. The Unknown / No Data card is hidden by request; machines without valid severity remain included in Total but not in the three visible health counts.",
+  "id": null,
+  "style": "light",
+  "editable": true,
+  "graphTooltip": 1
+}

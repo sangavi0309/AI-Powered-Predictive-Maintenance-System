@@ -1,0 +1,35 @@
+{
+  "features": [
+    "cycle",
+    "temperature",
+    "vibration",
+    "pressure",
+    "rpm",
+    "temperature_mean5",
+    "temperature_std5",
+    "temperature_delta5",
+    "temperature_mean15",
+    "vibration_mean5",
+    "vibration_std5",
+    "vibration_delta5",
+    "vibration_mean15",
+    "pressure_mean5",
+    "pressure_std5",
+    "pressure_delta5",
+    "pressure_mean15",
+    "rpm_mean5",
+    "rpm_std5",
+    "rpm_delta5",
+    "rpm_mean15"
+  ],
+  "sensors": [
+    "temperature",
+    "vibration",
+    "pressure",
+    "rpm"
+  ],
+  "window": 16,
+  "anomaly_threshold": 0.2314736421406269,
+  "seed": 42,
+  "machines": 100
+}

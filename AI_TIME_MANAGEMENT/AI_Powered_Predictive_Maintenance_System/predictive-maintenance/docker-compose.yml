@@ -1,0 +1,66 @@
+services:
+  influxdb:
+    image: influxdb:2.7
+    ports:
+      - "127.0.0.1:8086:8086"
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUX_ADMIN_USER:-maintenance}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUX_ADMIN_PASSWORD:-local-demo-password}
+      DOCKER_INFLUXDB_INIT_ORG: ${INFLUX_ORG:-maintenance-lab}
+      DOCKER_INFLUXDB_INIT_BUCKET: ${INFLUX_BUCKET:-equipment}
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUX_TOKEN:-local-demo-token-change-before-deployment}
+    volumes:
+      - influx-data:/var/lib/influxdb2
+      - influx-config:/etc/influxdb2
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  grafana:
+    image: grafana/grafana:11.6.0
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-local-demo-password}
+      INFLUX_ORG: ${INFLUX_ORG:-maintenance-lab}
+      INFLUX_BUCKET: ${INFLUX_BUCKET:-equipment}
+      INFLUX_TOKEN: ${INFLUX_TOKEN:-local-demo-token-change-before-deployment}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      influxdb:
+        condition: service_healthy
+  airflow:
+    profiles: ["orchestration"]
+    build:
+      context: .
+      dockerfile: Dockerfile.airflow
+    command: standalone
+    ports:
+      - "127.0.0.1:${AIRFLOW_PORT:-8081}:8080"
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/maintenance/dags
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_ORG: ${INFLUX_ORG:-maintenance-lab}
+      INFLUX_BUCKET: ${INFLUX_BUCKET:-equipment}
+      INFLUX_TOKEN: ${INFLUX_TOKEN:-local-demo-token-change-before-deployment}
+    volumes:
+      - airflow-data:/opt/airflow
+      - airflow-runtime:/opt/maintenance/runtime
+    depends_on:
+      influxdb:
+        condition: service_healthy
+volumes:
+  influx-data:
+  influx-config:
+  grafana-data:
+  airflow-data:
+  airflow-runtime:

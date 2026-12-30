@@ -1,0 +1,12 @@
+FROM apache/airflow:2.10.5-python3.11
+USER airflow
+COPY --chown=airflow:root requirements.txt /opt/maintenance/requirements.txt
+RUN pip install --no-cache-dir "torch>=2.3,<3" --index-url https://download.pytorch.org/whl/cpu \
+    && pip install --no-cache-dir "apache-airflow==2.10.5" -r /opt/maintenance/requirements.txt
+COPY --chown=airflow:root maintenance /opt/maintenance/maintenance
+COPY --chown=airflow:root dags /opt/maintenance/dags
+USER root
+RUN mkdir -p /opt/maintenance/runtime && chown -R airflow:root /opt/maintenance && chmod -R g+rwX /opt/maintenance
+USER airflow
+ENV PYTHONPATH=/opt/maintenance
+ENV MAINTENANCE_HOME=/opt/maintenance/runtime
